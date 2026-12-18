@@ -2,7 +2,21 @@
 
 Lokaler Hörbuch-Player für Android ab 8.0 (API 26). Kotlin, Jetpack Compose und Media3 mit ExoPlayer und MediaSessionService.
 
-## APK erstellen
+## Installation und Releases
+
+Die signierte APK gibt es unter [GitHub Releases](https://github.com/MrMillennium01/AudiobookPlayer/releases/latest). Die Release-App (`de.hoerblatt.release`) läuft neben der Debug-App und hat eigene Daten. Für spätere Updates die neue Release-APK über die vorhandene Release-App installieren.
+
+Für eine neue Version `versionName` in `app/build.gradle` anpassen und `versionCode` erhöhen. Nach dem Commit auf `main` für z. B. Version 0.0.2:
+
+```sh
+git push origin main
+git tag v0.0.2
+git push origin v0.0.2
+```
+
+GitHub Actions prüft die APK-Version gegen den Tag und veröffentlicht APK und SHA-256-Prüfsumme. Die Actions-Secrets `HOERBLATT_KEYSTORE` (Base64-kodierte PKCS12-Datei, Alias `hoerblatt`) und `HOERBLATT_PASSWORD` müssen zum ursprünglichen Signaturschlüssel passen. Schlüssel und Passwort privat sichern.
+
+## Debug-APK erstellen
 
 JDK 17 und Android SDK 36 installieren. `ANDROID_HOME` setzen oder den SDK-Pfad in `local.properties` angeben. Im Projektordner ausführen:
 
