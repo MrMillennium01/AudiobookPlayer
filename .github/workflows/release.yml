@@ -2,6 +2,12 @@ name: Hörblatt Release
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to release
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -9,23 +15,27 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - name: Validate version tag
+        run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@v5
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
       - name: Build release APK
         run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0'
           ./gradlew :app:assembleRelease --no-daemon
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           version=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p")
-          [[ "v$version" == "$GITHUB_REF_NAME" ]] || { echo "APK version $version does not match tag"; exit 1; }
+          [[ "v$version" == "$RELEASE_TAG" ]] || { echo "APK version $version does not match tag"; exit 1; }
       - name: Sign and verify
         env:
           KEYSTORE: ${{ secrets.HOERBLATT_KEYSTORE }}
@@ -36,7 +46,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf '%s' "$KEYSTORE" | base64 --decode > "$key"
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          file="Hoerblatt-$GITHUB_REF_NAME.apk"
+          file="Hoerblatt-$RELEASE_TAG.apk"
           "$signer" sign --ks "$key" --ks-key-alias hoerblatt --ks-pass env:STORE_PASSWORD \
             --out "$file" app/build/outputs/apk/release/app-release-unsigned.apk
           "$signer" verify --print-certs "$file"
@@ -45,7 +55,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          file="Hoerblatt-$GITHUB_REF_NAME.apk"
-          gh release create "$GITHUB_REF_NAME" "$file" "$file.sha256" --verify-tag \
-            --title "Hörblatt $GITHUB_REF_NAME" --generate-notes \
+          file="Hoerblatt-$RELEASE_TAG.apk"
+          gh release create "$RELEASE_TAG" "$file" "$file.sha256" --verify-tag \
+            --title "Hörblatt $RELEASE_TAG" --generate-notes \
             --notes "Android ab 8.0: Lade **$file** herunter und öffne die Datei zum Installieren. Die Release-App hat ein eigenes Bücherregal, unabhängig von der Debug-App."
