@@ -9,16 +9,37 @@ import androidx.compose.runtime.*
 import org.json.*
 import java.util.UUID
 
-data class Track(val uri: String, val name: String, val length: Long, val folder: String = "") {
-    val title get() = name.substringBeforeLast('.')
+data class Track(val uri: String, val name: String, val length: Long, val folder: String = "",
+                 val label: String = "") {
+    val title get() = label.ifBlank { name.substringBeforeLast('.').ifBlank { name } }
 }
 
 data class Book(val title: String, val tracks: List<Track>, val id: String = UUID.randomUUID().toString(),
-                val chapter: Int = 0, val positions: List<Long> = tracks.map { 0L }, val hidden: Boolean = false) {
+                val chapter: Int = 0, val positions: List<Long> = tracks.map { 0L }, val hidden: Boolean = false,
+                val playlistId: String = UUID.randomUUID().toString()) {
     val position get() = positions[chapter]
     val elapsed get() = tracks.take(chapter).sumOf { it.length } + position
     val duration get() = tracks.sumOf { it.length }
     fun reset() = copy(chapter = 0, positions = tracks.map { 0L })
+
+    // Invalidate pending callbacks from the old playlist before indices change.
+    fun edited(newTitle: String, order: List<Track>, current: Int, ms: Long): Book {
+        require(order.isNotEmpty())
+        val old = tracks.indices.associateBy { tracks[it].uri }
+        val active = order.indexOfFirst { it.uri == tracks[current].uri }
+        val next = if (active >= 0) active else current.coerceAtMost(order.lastIndex)
+        val times = order.map { track ->
+            when (val i = old[track.uri]) {
+                null -> 0L
+                current -> ms.coerceAtLeast(0L)
+                else -> positions[i]
+            }
+        }.toMutableList()
+        if (active < 0) times[next] = 0L
+        val updated = order.map { t -> old[t.uri]?.let { tracks[it].copy(label = t.label) } ?: t }
+        return copy(title = newTitle, tracks = updated, chapter = next, positions = times,
+            playlistId = UUID.randomUUID().toString())
+    }
 }
 
 // Both the session and the UI update the library on the main thread.
@@ -34,7 +55,7 @@ object Library {
             val files = json.getJSONArray("files")
             val tracks = List(files.length()) {
                 val f = files.getJSONObject(it)
-                Track(f.getString("uri"), f.getString("name"), f.getLong("length"))
+                Track(f.getString("uri"), f.getString("name"), f.getLong("length"), label = f.optString("label"))
             }
             books[id] = Book(json.getString("title"), tracks, id, json.getInt("chapter"),
                 tracks.indices.map { files.getJSONObject(it).getLong("position") }, json.getBoolean("hidden"))
@@ -47,7 +68,7 @@ object Library {
         val files = JSONArray()
         book.tracks.forEachIndexed { i, t ->
             files.put(JSONObject().put("uri", t.uri).put("name", t.name).put("length", t.length)
-                .put("position", book.positions[i]))
+                .put("label", t.label).put("position", book.positions[i]))
         }
         val json = JSONObject().put("files", files).put("title", book.title)
             .put("chapter", book.chapter).put("hidden", book.hidden)

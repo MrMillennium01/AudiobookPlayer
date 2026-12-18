@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -66,9 +67,18 @@ fun ColumnScope.App() {
     val back = { page = "shelf" }
     BackHandler(page != "shelf", back)
     val book = Library.books[page]
+    var editing by remember(page) { mutableStateOf(false) }
     when {
         page == "import" -> Import(back)
-        book != null -> Reader(book, player, back)
+        book != null && editing -> Import({ editing = false }, book) { title, order ->
+            val latest = Library.books.getValue(book.id)
+            val active = player.currentMediaItemIndex.takeIf { it in latest.tracks.indices } ?: latest.chapter
+            val updated = latest.edited(title, order, active, player.currentPosition)
+            val resume = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+            Library.store(updated)
+            player.load(updated, resume)
+        }
+        book != null -> Reader(book, player, back) { editing = true }
         else -> Shelf({ page = "import" }) {
             if (player.currentMediaItem?.mediaId?.substringBefore(':') != it.id) player.load(it)
             page = it.id
@@ -127,7 +137,7 @@ fun Shelf(add: () -> Unit, open: (Book) -> Unit) {
 }
 
 @Composable
-fun Reader(book: Book, player: Player, back: () -> Unit) {
+fun Reader(book: Book, player: Player, back: () -> Unit, edit: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
@@ -145,7 +155,9 @@ fun Reader(book: Book, player: Player, back: () -> Unit) {
                 android.widget.Toast.makeText(context, "Datei nicht lesbar", android.widget.Toast.LENGTH_LONG).show()
             } else {
                 val latest = Library.books.getValue(book.id)
-                val updated = latest.copy(tracks = latest.tracks.toMutableList().apply { set(replace, new) })
+                val updated = latest.copy(tracks = latest.tracks.toMutableList().apply {
+                    set(replace, new.copy(label = latest.tracks[replace].label))
+                })
                 Library.store(updated)
                 player.load(updated)
             }
@@ -167,6 +179,7 @@ fun Reader(book: Book, player: Player, back: () -> Unit) {
         Box {
             TextButton({ menu = true }) { Text("Mehr  ⋮") }
             DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem({ Text("Buch bearbeiten") }, { menu = false; edit() })
                 DropdownMenuItem({ Text("Kapiteldatei neu zuordnen") }, {
                     menu = false; replace = index; picker.launch(audioTypes)
                 })
@@ -206,14 +219,20 @@ fun Reader(book: Book, player: Player, back: () -> Unit) {
                         playing -> player.pause()
                         else -> { player.prepare(); player.play() }
                     }
-                }, Modifier.heightIn(min = 60.dp)) { Text(if (playing) "Pause" else "Start") }
+                }, Modifier.size(72.dp), contentPadding = PaddingValues(0.dp)) {
+                    Icon(painterResource(if (playing) R.drawable.stop else R.drawable.play),
+                        if (playing) "Anhalten" else "Abspielen", Modifier.size(40.dp))
+                }
                 OutlinedButton({ player.jump(book, 15000) }, contentPadding = PaddingValues(12.dp)) { Text("+15 s") }
             }
             if (error) {
                 Text("Wiedergabe fehlgeschlagen. Prüfe Dateizugriff und Audioformat.", color = accent)
                 TextButton({ replace = index; picker.launch(audioTypes) }) { Text("Datei erneut zuordnen") }
             }
-            Text("Kapitel  ·  ${time(book.duration)} gesamt", fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Kapitel  ·  ${time(book.duration)}", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                TextButton(edit) { Text("Bearbeiten") }
+            }
         }
         itemsIndexed(book.tracks) { i, t ->
             Row(Modifier.fillMaxWidth().background(if (i == index) Color(0xffdcebe1) else Color.White, RoundedCornerShape(12.dp))
